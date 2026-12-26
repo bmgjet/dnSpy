@@ -44,6 +44,12 @@
     <ProjectReference Include="..\..\..\dnSpy\dnSpy.Contracts.DnSpy\dnSpy.Contracts.DnSpy.csproj" />
     <ProjectReference Include="..\..\..\dnSpy\dnSpy.Contracts.Logic\dnSpy.Contracts.Logic.csproj" />
     <ProjectReference Include="..\dnSpy.Debugger.DotNet.Metadata\dnSpy.Debugger.DotNet.Metadata.csproj" />
+    <!-- In-process agent for the Ferrite Plugins window and MCP server: built for the server's runtime and embedded as a resource -->
+    <ProjectReference Include="..\dnSpy.FerriteAgent\dnSpy.FerriteAgent.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" SetTargetFramework="TargetFramework=net11.0-windows" GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;TargetFramework" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="..\dnSpy.FerriteAgent\bin\agent\dnSpy.FerriteAgent.dll" LogicalName="dnSpy.FerriteAgent.dll" Link="Ferrite\Plugins\dnSpy.FerriteAgent.dll" />
   </ItemGroup>
 
   <ItemGroup>
@@ -66,6 +72,8 @@
     <PackageReference Include="Microsoft.Diagnostics.Runtime" Version="$(MSDiagRuntimeVersion)" />
     <PackageReference Include="Microsoft.VisualStudio.Text.UI.Wpf" Version="$(MSVSTextVersion)" />
     <PackageReference Include="Microsoft.Diagnostics.DbgShim" Version="$(DbgShimVersion)" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="$(RoslynVersion)" />
+    <PackageReference Include="Newtonsoft.Json" Version="$(NewtonsoftJsonVersion)" />
   </ItemGroup>
 
 </Project>

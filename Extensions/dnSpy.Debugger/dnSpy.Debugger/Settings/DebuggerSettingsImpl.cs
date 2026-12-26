@@ -726,6 +726,42 @@ namespace dnSpy.Debugger.Settings {
 		}
 		bool compensateFerritePauses = true;
 
+		public override bool EnableMcpServer {
+			get {
+				lock (lockObj)
+					return enableMcpServer;
+			}
+			set {
+				bool modified;
+				lock (lockObj) {
+					modified = enableMcpServer != value;
+					enableMcpServer = value;
+				}
+				if (modified)
+					OnPropertyChanged(nameof(EnableMcpServer));
+			}
+		}
+		bool enableMcpServer = true;
+
+		public override int McpServerPort {
+			get {
+				lock (lockObj)
+					return mcpServerPort;
+			}
+			set {
+				if (value < 1 || value > 65535)
+					value = 48711;
+				bool modified;
+				lock (lockObj) {
+					modified = mcpServerPort != value;
+					mcpServerPort = value;
+				}
+				if (modified)
+					OnPropertyChanged(nameof(McpServerPort));
+			}
+		}
+		int mcpServerPort = 48711;
+
 		public override bool FullString {
 			get {
 				lock (lockObj)
@@ -787,6 +823,8 @@ namespace dnSpy.Debugger.Settings {
 			other.IgnoreUnhandledExceptions = IgnoreUnhandledExceptions;
 			other.BreakOnFailFastAndExit = BreakOnFailFastAndExit;
 			other.CompensateFerritePauses = CompensateFerritePauses;
+			other.EnableMcpServer = EnableMcpServer;
+			other.McpServerPort = McpServerPort;
 			other.FullString = FullString;
 			return other;
 		}
@@ -845,6 +883,8 @@ namespace dnSpy.Debugger.Settings {
 			IgnoreUnhandledExceptions = sect.Attribute<bool?>(nameof(IgnoreUnhandledExceptions)) ?? IgnoreUnhandledExceptions;
 			BreakOnFailFastAndExit = sect.Attribute<bool?>(nameof(BreakOnFailFastAndExit)) ?? BreakOnFailFastAndExit;
 			CompensateFerritePauses = sect.Attribute<bool?>(nameof(CompensateFerritePauses)) ?? CompensateFerritePauses;
+			EnableMcpServer = sect.Attribute<bool?>(nameof(EnableMcpServer)) ?? EnableMcpServer;
+			McpServerPort = sect.Attribute<int?>(nameof(McpServerPort)) ?? McpServerPort;
 			FullString = sect.Attribute<bool?>(nameof(FullString)) ?? FullString;
 			PropertyChanged += DebuggerSettingsImpl_PropertyChanged;
 		}
@@ -892,6 +932,8 @@ namespace dnSpy.Debugger.Settings {
 			sect.Attribute(nameof(IgnoreUnhandledExceptions), IgnoreUnhandledExceptions);
 			sect.Attribute(nameof(BreakOnFailFastAndExit), BreakOnFailFastAndExit);
 			sect.Attribute(nameof(CompensateFerritePauses), CompensateFerritePauses);
+			sect.Attribute(nameof(EnableMcpServer), EnableMcpServer);
+			sect.Attribute(nameof(McpServerPort), McpServerPort);
 			sect.Attribute(nameof(FullString), FullString);
 		}
 	}

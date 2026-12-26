@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    In-process helper that dnSpy loads into a Ferrite server so its Plugins window and MCP server can read and
+    change plugin state without stopping the process. It has no dependencies: Oxide and Ferrite are found with
+    reflection. It's embedded as a resource in dnSpy.Debugger.DotNet.CorDebug.x.dll.
+  -->
+  <PropertyGroup>
+    <!-- net11.0-windows (not net11.0) so solution builds with -f net11.0-windows work; it only uses Microsoft.NETCore.App -->
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <AssemblyName>dnSpy.FerriteAgent</AssemblyName>
+    <RootNamespace>dnSpy.FerriteAgent</RootNamespace>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <OutputPath>bin\agent\</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <DebugType>embedded</DebugType>
+    <Deterministic>true</Deterministic>
+    <Version>1.0.0</Version>
+  </PropertyGroup>
+
+</Project>

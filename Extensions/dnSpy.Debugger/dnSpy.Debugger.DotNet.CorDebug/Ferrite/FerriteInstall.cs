@@ -77,7 +77,7 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite {
 					return null;
 
 				var runtimeDir = hasManaged ? FindRuntimeDirectory(bin) : null;
-				var kind = GetKind(exeFilename, bin);
+				var kind = GetKind(exeFilename!, bin);
 				return new FerriteInstall(Path.GetFullPath(exeFilename), root, bin, kind, runtimeDir);
 			}
 			catch {

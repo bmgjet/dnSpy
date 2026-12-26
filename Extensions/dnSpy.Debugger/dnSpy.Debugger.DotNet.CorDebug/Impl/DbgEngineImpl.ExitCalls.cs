@@ -126,6 +126,9 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Impl {
 		/// </summary>
 		internal void SkipRestOfMethod(DbgThread thread) => CorDebugThread(() => SkipRestOfMethod_CorDebug(thread));
 
+		internal string? GetSkipRestOfMethodError(DbgThread thread) =>
+			InvokeCorDebugThread(() => TryGetSkipRestOfMethodTarget_CorDebug(thread, out _, out _));
+
 		internal bool CanSkipRestOfMethod(DbgThread thread) =>
 			InvokeCorDebugThread(() => TryGetSkipRestOfMethodTarget_CorDebug(thread, out _, out _) is null);
 

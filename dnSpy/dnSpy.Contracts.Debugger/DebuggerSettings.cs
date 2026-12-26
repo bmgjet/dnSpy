@@ -252,5 +252,15 @@ namespace dnSpy.Contracts.Debugger {
 		/// real-time clocks and relax packet-flood kicks while the network backlog drains)
 		/// </summary>
 		public abstract bool CompensateFerritePauses { get; set; }
+
+		/// <summary>
+		/// Run the MCP (Model Context Protocol) server so AI assistants can use dnSpy
+		/// </summary>
+		public abstract bool EnableMcpServer { get; set; }
+
+		/// <summary>
+		/// TCP port of the MCP server (it listens on 127.0.0.1 only)
+		/// </summary>
+		public abstract int McpServerPort { get; set; }
 	}
 }
