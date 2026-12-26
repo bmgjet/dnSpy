@@ -24,6 +24,8 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using dnSpy.Contracts.App;
+using dnSpy.Contracts.Controls;
 using Newtonsoft.Json.Linq;
 
 namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
@@ -31,7 +33,7 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 	/// Edits a plugin method (or the whole file) in the plugin's .cs file. On save Oxide recompiles and
 	/// reloads the plugin (its file watcher, or an explicit reload if the plugin didn't change in time).
 	/// </summary>
-	sealed class SourceEditorWindow : Window {
+	sealed class SourceEditorWindow : WindowBase {
 		readonly FerriteAgentService service;
 		readonly string plugin;
 		readonly string file;
@@ -40,6 +42,8 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 		readonly TextBox editor = new TextBox {
 			AcceptsReturn = true, AcceptsTab = true, FontFamily = new FontFamily("Consolas"), FontSize = 13,
 			HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, TextWrapping = TextWrapping.NoWrap,
+			// dnSpy's TextBox style centers it vertically; fill the window instead
+			VerticalAlignment = VerticalAlignment.Stretch, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Top,
 		};
 		readonly TextBlock status = new TextBlock { Margin = new Thickness(6, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
 
@@ -52,13 +56,16 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 			this.signature = signature;
 			startMvid = mvid;
 			Title = methodName is null ? $"{plugin}: {System.IO.Path.GetFileName(file)}" : $"{plugin}: {signature}";
+			// dnSpy's themed dialog look (dark/light/blue), like the other dnSpy windows
+			SetResourceReference(StyleProperty, "DialogWindowStyle");
+			ResizeMode = ResizeMode.CanResizeWithGrip;
 			Width = 900;
 			Height = 650;
 			WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
 			var top = new TextBlock { Text = file, Margin = new Thickness(6, 4, 6, 4), TextTrimming = TextTrimming.CharacterEllipsis };
 			var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-			var save = new Button { Content = "Save && reload", Margin = new Thickness(4), Padding = new Thickness(8, 2, 8, 2), ToolTip = "Write the change to the .cs file; Oxide recompiles and reloads the plugin" };
+			var save = new Button { Content = "Save & reload", Margin = new Thickness(4), Padding = new Thickness(8, 2, 8, 2), ToolTip = "Write the change to the .cs file; Oxide recompiles and reloads the plugin" };
 			var close = new Button { Content = "Close", Margin = new Thickness(4), Padding = new Thickness(8, 2, 8, 2), IsCancel = true };
 			save.Click += (s, e) => Save();
 			close.Click += (s, e) => Close();
@@ -69,7 +76,7 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 			bottom.Children.Add(buttons);
 			bottom.Children.Add(status);
 
-			var root = new DockPanel();
+			var root = new DockPanel { Margin = new Thickness(4) };
 			DockPanel.SetDock(top, Dock.Top);
 			DockPanel.SetDock(bottom, Dock.Bottom);
 			root.Children.Add(top);
@@ -92,11 +99,21 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 					editor.Text = text;
 					return;
 				}
-				editor.Text = text.Substring(span.Value.Start, span.Value.Length).Trim('\r', '\n');
+				editor.Text = TrimBlankLines(text.Substring(span.Value.Start, span.Value.Length));
 			}
 			catch (Exception ex) {
 				status.Text = ex.Message;
 			}
+		}
+
+		// Drops whitespace-only lines before and after the declaration, keeping its indentation
+		static string TrimBlankLines(string s) {
+			var lines = s.Replace("\r\n", "\n").Split('\n').ToList();
+			while (lines.Count > 0 && lines[0].Trim().Length == 0)
+				lines.RemoveAt(0);
+			while (lines.Count > 0 && lines[lines.Count - 1].Trim().Length == 0)
+				lines.RemoveAt(lines.Count - 1);
+			return string.Join("\r\n", lines);
 		}
 
 		void Save() {
@@ -108,8 +125,11 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 				if (methodName is not null && span is not null) {
 					var original = text.Substring(span.Value.Start, span.Value.Length);
 					// Keep the original leading/trailing line breaks around the declaration
-					int lead = original.Length - original.TrimStart('\r', '\n').Length;
-					int trail = original.Length - original.TrimEnd('\r', '\n').Length;
+					// (the whitespace-only lines TrimBlankLines() removed when loading)
+					int first = original.Length - original.TrimStart().Length;
+					int lead = first == original.Length ? 0 : original.LastIndexOf('\n', Math.Max(0, first - 1), first) + 1;
+					int lastNl = original.IndexOf('\n', original.TrimEnd().Length);
+					int trail = lastNl < 0 ? 0 : original.Length - (lastNl > 0 && original[lastNl - 1] == '\r' ? lastNl - 1 : lastNl);
 					newText = text.Substring(0, span.Value.Start) + original.Substring(0, lead) + editor.Text + original.Substring(original.Length - trail) + text.Substring(span.Value.End);
 				}
 				else
@@ -123,7 +143,7 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 			var errors = PluginSource.GetSyntaxErrors(newText);
 			if (errors.Length > 0) {
 				var msg = "The file has syntax errors and won't compile:\n\n" + string.Join("\n", errors.Take(10)) + "\n\nSave anyway?";
-				if (MessageBox.Show(this, msg, Title, MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+				if (MsgBox.Instance.Show(msg, MsgBoxButton.Yes | MsgBoxButton.No, this) != MsgBoxButton.Yes)
 					return;
 			}
 			try {
