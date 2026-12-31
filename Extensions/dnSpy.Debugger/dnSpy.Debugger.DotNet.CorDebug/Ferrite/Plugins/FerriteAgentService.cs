@@ -95,8 +95,22 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 
 		public static DmdModule? GetReflectionModule(DbgModule module) => (module.InternalModule as DbgCorDebugInternalModuleImpl)?.ReflectionModule;
 
-		public static DbgModule? FindModuleByMvid(DbgProcess process, Guid mvid) =>
-			CorDebugModules(process).LastOrDefault(a => GetReflectionModule(a)?.ModuleVersionId == mvid);
+		/// <summary>
+		/// Finds a module by MVID, or by the agent's module key (Harmony mods: every load of a mod has the same
+		/// MVID but a new assembly name, see <see cref="ModuleKey"/>)
+		/// </summary>
+		public static DbgModule? FindModuleByMvid(DbgProcess process, Guid mvid) {
+			var modules = CorDebugModules(process).ToArray();
+			return modules.LastOrDefault(a => GetReflectionModule(a)?.ModuleVersionId == mvid)
+				?? modules.LastOrDefault(a => GetReflectionModule(a) is DmdModule m && ModuleKey(m.ModuleVersionId, m.Assembly.GetName().Name) == mvid);
+		}
+
+		/// <summary>MD5 of a module's MVID and assembly name; must match the agent's Harmony.ModuleKey</summary>
+		public static Guid ModuleKey(Guid mvid, string? assemblyName) {
+			using var md5 = System.Security.Cryptography.MD5.Create();
+			var bytes = System.Text.Encoding.UTF8.GetBytes("dnSpy.FerriteAgent|" + mvid.ToString() + "|" + assemblyName);
+			return new Guid(md5.ComputeHash(bytes));
+		}
 
 		// ---- agent ----
 

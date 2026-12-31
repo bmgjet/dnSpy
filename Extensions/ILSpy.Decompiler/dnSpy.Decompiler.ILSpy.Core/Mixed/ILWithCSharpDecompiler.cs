@@ -113,6 +113,7 @@ namespace dnSpy.Decompiler.ILSpy.Core.Mixed {
 				state.AstBuilder.Context.Settings = settings;
 				state.AstBuilder.AddMethod(method);
 				state.AstBuilder.RunTransformations();
+				CSharp.ReadableVariableNames.Run(state.AstBuilder.SyntaxTree);
 				state.AstBuilder.GenerateCode(output);
 			}
 			finally {

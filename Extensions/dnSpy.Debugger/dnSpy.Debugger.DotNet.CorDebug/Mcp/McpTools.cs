@@ -58,7 +58,7 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Mcp {
 			"then break/continue/step/wait_for_pause, threads/stack/locals/evaluate, add_breakpoint. " +
 			"Oxide plugins (live, without pausing the server): plugins_list, plugin_values (browse by path), plugin_set/plugin_lock, plugin_search, " +
 			"plugin_methods/plugin_breakpoint, plugin_source_get/plugin_source_set (edit code; Oxide recompiles and reloads). " +
-			"Plugin paths: plugin:<name>/m:<member>/i:<index>/k:<key>/w:<member.path>=<value>; roots also type:<full type name>, players, entities.";
+			"Plugin paths: plugin:<name>/m:<member>/i:<index>/k:<key>/w:<member.path>=<value>; roots also harmony:<mod name> (Harmony mods; then t:<type>), type:<full type name>, players, entities.";
 
 		sealed class Tool {
 			public string Name = "";
@@ -756,10 +756,10 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Mcp {
 			});
 
 			// Oxide plugins (agent)
-			Add("plugins_list", "Oxide plugins loaded in the debugged Ferrite server (newest versions), with their source files and in-memory module names. Loads dnSpy's agent the first time.", Schema(("includeCore", "boolean", "Include Oxide's core plugins", false)), a =>
+			Add("plugins_list", "Oxide plugins and Harmony mods (kind=harmony, path harmony:<name>) loaded in the debugged Ferrite server (newest versions), with their source files and in-memory module names. Loads dnSpy's agent the first time.", Schema(("includeCore", "boolean", "Include Oxide's core plugins", false)), a =>
 				AgentCall("plugins", new JObject { ["includeCore"] = Bool(a, "includeCore", false) }), readOnly: true);
 
-			Add("plugin_values", "Members, items or entries of a value, read live without pausing the server. Paths: plugin:<name>, type:<full type name>, players, entities; then /m:<member>, /i:<index>, /k:<key>, /w:<member.path>=<value> (first item that matches, eg. w:userID=7656119...), /s: (statics).", Schema(
+			Add("plugin_values", "Members, items or entries of a value, read live without pausing the server. Paths: plugin:<name>, harmony:<name> (a Harmony mod: t:<type> segments for each class's statics, m:Hooks), type:<full type name>, players, entities; then /m:<member>, /i:<index>, /k:<key>, /w:<member.path>=<value> (first item that matches, eg. w:userID=7656119...), /s: (statics).", Schema(
 				("path", "string", "Path of the value, eg. plugin:TugMe or plugin:TugMe/m:config", true), ("props", "boolean", "Also read properties (default true)", false), ("max", "integer", "Most items for collections (default 200)", false)), a =>
 				AgentCall("children", new JObject { ["path"] = Str(a, "path"), ["props"] = Bool(a, "props", true), ["max"] = Int(a, "max", 200) }), readOnly: true);
 
@@ -816,7 +816,8 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Mcp {
 					return OnUI(() => {
 						var member = mi is not null ? pluginDecompiler.Value.Find(mi.Value<string>("mvid") ?? pinfo.Value<string>("mvid"), mi.Value<int>("token"), null)
 							: pluginDecompiler.Value.Find(pinfo.Value<string>("mvid"), 0, pinfo.Value<string>("type"));
-						return (JToken)new JObject { ["decompiled"] = true, ["module"] = member.Module?.Name.String, ["method"] = mi?.Value<string>("signature"), ["source"] = pluginDecompiler.Value.Decompile(member, OptStr(a, "language")) };
+						var code = mi is null && pinfo.Value<string>("kind") == "harmony" ? pluginDecompiler.Value.DecompileAllTypes(member.Module!, OptStr(a, "language")) : pluginDecompiler.Value.Decompile(member, OptStr(a, "language"));
+						return (JToken)new JObject { ["decompiled"] = true, ["module"] = member.Module?.Name.String, ["method"] = mi?.Value<string>("signature"), ["source"] = code };
 					});
 				}
 				var text = PluginSource.ReadAllText(file, out _);

@@ -87,6 +87,18 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 			return output.ToString();
 		}
 
+		/// <summary>Decompiles all top-level types of a module (eg. a Harmony mod's patch classes)</summary>
+		public string DecompileAllTypes(ModuleDef module, string? language = null) {
+			var sb = new System.Text.StringBuilder();
+			foreach (var t in module.Types) {
+				if (t.IsGlobalModuleType || t.CustomAttributes.IsDefined("System.Runtime.CompilerServices.CompilerGeneratedAttribute"))
+					continue;
+				sb.Append(Decompile(t, language));
+				sb.AppendLine();
+			}
+			return sb.ToString();
+		}
+
 		/// <summary>Shows the member in dnSpy's code view, where breakpoints can be set (F9) and the code browsed</summary>
 		public void GoTo(IMemberDef member) => documentTabService.Value.FollowReference(member);
 	}

@@ -51,7 +51,7 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 		readonly Dictionary<string, JObject> plugins = new Dictionary<string, JObject>(StringComparer.OrdinalIgnoreCase);
 		readonly List<string> watches = new List<string>();
 		readonly Stack<string> history = new Stack<string>();
-		readonly TreeNodeVM pluginsGroup, globalsGroup, watchesGroup;
+		readonly TreeNodeVM pluginsGroup, harmonyGroup, globalsGroup, watchesGroup;
 
 		readonly TextBlock statusText = new TextBlock { Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
 		readonly ComboBox intervalBox = new ComboBox { Width = 90, Margin = new Thickness(2) };
@@ -82,9 +82,11 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 			this.service = service;
 			this.decompiler = decompiler;
 			pluginsGroup = new TreeNodeVM("Plugins", "", false, isGroup: true) { IsExpanded = true };
+			harmonyGroup = new TreeNodeVM("Harmony mods", "", false, isGroup: true) { IsExpanded = true };
 			globalsGroup = new TreeNodeVM("Game", "", false, isGroup: true) { IsExpanded = true };
 			watchesGroup = new TreeNodeVM("Watches", "", false, isGroup: true) { IsExpanded = true };
 			roots.Add(pluginsGroup);
+			roots.Add(harmonyGroup);
 			roots.Add(globalsGroup);
 			roots.Add(watchesGroup);
 			AddNode(globalsGroup, new TreeNodeVM("Players (BasePlayer.activePlayerList)", "players", true));
@@ -393,10 +395,12 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 				var mvid = p.Value<string>("mvid");
 				bool reloaded = plugins.TryGetValue(name, out var old) && old.Value<string>("mvid") != mvid;
 				plugins[name] = p;
-				var header = name + " v" + p.Value<string>("version") + " by " + p.Value<string>("author");
-				var node = pluginsGroup.Children.FirstOrDefault(n => StringComparer.OrdinalIgnoreCase.Equals(n.Path, p.Value<string>("path")));
+				bool isHarmony = p.Value<string>("kind") == "harmony";
+				var group = isHarmony ? harmonyGroup : pluginsGroup;
+				var header = isHarmony ? name + " v" + p.Value<string>("version") : name + " v" + p.Value<string>("version") + " by " + p.Value<string>("author");
+				var node = group.Children.FirstOrDefault(n => StringComparer.OrdinalIgnoreCase.Equals(n.Path, p.Value<string>("path")));
 				if (node is null)
-					AddNode(pluginsGroup, new TreeNodeVM(header, p.Value<string>("path") ?? "", true));
+					AddNode(group, new TreeNodeVM(header, p.Value<string>("path") ?? "", true));
 				else {
 					node.Header = header;
 					if (reloaded && node.ChildrenLoaded) {
@@ -410,10 +414,12 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 				if (reloaded && StringComparer.OrdinalIgnoreCase.Equals(methodsPlugin, name))
 					ReloadMethods(force: true);
 			}
-			foreach (var node in pluginsGroup.Children.ToArray()) {
-				var name = PluginNameOf(node.Path);
-				if (name is not null && !seen.Contains(name))
-					pluginsGroup.Children.Remove(node);
+			foreach (var group in new[] { pluginsGroup, harmonyGroup }) {
+				foreach (var node in group.Children.ToArray()) {
+					var name = PluginNameOf(node.Path);
+					if (name is not null && !seen.Contains(name))
+						group.Children.Remove(node);
+				}
 			}
 			UpdateInfo();
 		}
@@ -461,11 +467,13 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 				Navigate(currentPath.Substring(0, i), addHistory: true);
 		}
 
+		// The plugin (plugin:<name>) or Harmony mod (harmony:<name>) a path is in
 		static string? PluginNameOf(string path) {
-			if (!path.StartsWith("plugin:", StringComparison.Ordinal))
+			int start = path.StartsWith("plugin:", StringComparison.Ordinal) ? 7 : path.StartsWith("harmony:", StringComparison.Ordinal) ? 8 : -1;
+			if (start < 0)
 				return null;
 			int slash = path.IndexOf('/');
-			return Uri.UnescapeDataString(slash < 0 ? path.Substring(7) : path.Substring(7, slash - 7));
+			return Uri.UnescapeDataString(slash < 0 ? path.Substring(start) : path.Substring(start, slash - start));
 		}
 
 		// Replaces the last i:/k: segment with w:<member>=<value of that member>
@@ -781,10 +789,13 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 		void ShowDecompiled(string plugin, JObject info, MethodRowVM? row) {
 			try {
 				var member = FindMember(info, row);
-				var code = decompiler.Decompile(member);
-				var what = row is null ? "plugin class" : "method";
-				var title = row is null ? $"{plugin}: {R(info.Value<string>("type"))} (decompiled)" : $"{plugin}: {row.DisplaySignature} (decompiled)";
-				var header = $"Decompiled from {member.Module?.Name}: the plugin has no .cs file, so this {what} can't be edited and recompiled here.";
+				bool isHarmony = info.Value<string>("kind") == "harmony";
+				// A Harmony mod is a DLL of patch classes: show all of them
+				var code = isHarmony && row is null ? decompiler.DecompileAllTypes(member.Module!) : decompiler.Decompile(member);
+				var what = isHarmony ? (row is null ? "mod" : "method") : row is null ? "plugin class" : "method";
+				var title = row is null ? (isHarmony ? $"{plugin} (Harmony mod, decompiled)" : $"{plugin}: {R(info.Value<string>("type"))} (decompiled)") : $"{plugin}: {row.DisplaySignature} (decompiled)";
+				var header = isHarmony ? $"Decompiled from {member.Module?.Name}: Harmony mods are compiled DLLs, so this {what} can't be edited and recompiled here. Reload plugin reloads the mod from its DLL."
+					: $"Decompiled from {member.Module?.Name}: the plugin has no .cs file, so this {what} can't be edited and recompiled here.";
 				var dlg = new DecompiledCodeWindow(title, header, code, () => GoTo(member)) { Owner = Application.Current?.MainWindow };
 				dlg.Show();
 			}

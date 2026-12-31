@@ -82,7 +82,12 @@ namespace dnSpy.FerriteAgent {
 			case "locks": return Locks();
 			case "methods": return Methods(Str(args, "plugin"));
 			case "search": return Search(Str(args, "text"), (string?)args["root"], (int?)args["depth"] ?? 4, (int?)args["max"] ?? 200, (bool?)args["props"] ?? false);
-			case "reload": return Oxide.ReloadPlugin(Str(args, "plugin"));
+			case "reload": {
+				var name = Str(args, "plugin");
+				if (Oxide.GetPlugin(name) is null && Harmony.GetMod(name) is not null)
+					return Harmony.Reload(name);
+				return Oxide.ReloadPlugin(name);
+			}
 			default: throw new AgentException("Unknown command: " + cmd);
 			}
 		}
@@ -121,6 +126,9 @@ namespace dnSpy.FerriteAgent {
 					continue;
 				array.Add(PluginInfo(p));
 			}
+			// Harmony mods (always listed, they're never "core")
+			foreach (var m in Harmony.GetMods())
+				array.Add(Harmony.Info(m));
 			return array;
 		}
 
@@ -230,9 +238,10 @@ namespace dnSpy.FerriteAgent {
 		}
 
 		JsonObject Methods(string pluginName) {
-			var plugin = Oxide.GetPlugin(pluginName) ?? throw new AgentException("No loaded plugin named " + pluginName);
-			var type = plugin.GetType();
-			var module = type.Assembly.ManifestModule;
+			var plugin = Oxide.GetPlugin(pluginName);
+			var harmonyMod = plugin is null ? Harmony.GetMod(pluginName) : null;
+			if (plugin is null && harmonyMod is null)
+				throw new AgentException("No loaded plugin or Harmony mod named " + pluginName);
 			var array = new JsonArray();
 			void Add(Type t, bool nested) {
 				foreach (var m in t.GetMethods(Reflect.Instance | BindingFlags.Static).Cast<MethodBase>().Concat(t.GetConstructors(Reflect.Instance | BindingFlags.Static))) {
@@ -253,8 +262,17 @@ namespace dnSpy.FerriteAgent {
 				foreach (var n in t.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
 					Add(n, true);
 			}
-			Add(type, false);
-			var info = PluginInfo(plugin);
+			JsonObject info;
+			if (plugin is not null) {
+				Add(plugin.GetType(), false);
+				info = PluginInfo(plugin);
+			}
+			else {
+				// All the mod's classes (Harmony patch classes, hooks...), nested ones through Add
+				foreach (var t in Harmony.TypesOf(harmonyMod!).Where(t => !t.IsNested))
+					Add(t, false);
+				info = Harmony.Info(harmonyMod!);
+			}
 			info["methods"] = array;
 			return info;
 		}
@@ -278,6 +296,8 @@ namespace dnSpy.FerriteAgent {
 					if (!Oxide.Get<bool>(p, "IsCorePlugin"))
 						roots.Add("plugin:" + ObjectModel.Escape(Oxide.GetText(p, "Name") ?? ""));
 				}
+				foreach (var m in Harmony.GetMods())
+					roots.Add("harmony:" + ObjectModel.Escape(Oxide.GetText(m, "Name") ?? ""));
 			}
 			var queue = new Queue<(string path, object? value, int level)>();
 			foreach (var r in roots) {

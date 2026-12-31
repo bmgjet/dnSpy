@@ -154,11 +154,13 @@ namespace dnSpy.FerriteAgent {
 				var type = Reflect.FindType(Arg(segment)) ?? throw new AgentException("Type not found: " + Arg(segment));
 				return new StaticsOf(type);
 			}
+			if (segment.StartsWith("harmony:", StringComparison.Ordinal))
+				return new HarmonyModView(Harmony.GetMod(Arg(segment)) ?? throw new AgentException("No loaded Harmony mod named " + Arg(segment)));
 			if (segment == "players")
 				return GetStatic("BasePlayer", "activePlayerList") ?? throw new AgentException("BasePlayer.activePlayerList wasn't found");
 			if (segment == "entities")
 				return GetStatic("BaseNetworkable", "serverEntities") ?? throw new AgentException("BaseNetworkable.serverEntities wasn't found");
-			throw new AgentException("Unknown root '" + segment + "': use plugin:<name>, type:<full name>, players or entities");
+			throw new AgentException("Unknown root '" + segment + "': use plugin:<name>, harmony:<name>, type:<full name>, players or entities");
 		}
 
 		static object? GetStatic(string typeName, string member) {
@@ -187,6 +189,16 @@ namespace dnSpy.FerriteAgent {
 		static object? Step(object? current, string seg, string path) {
 			if (current is null)
 				throw new AgentException($"null value before '{seg}' in {path}");
+			if (current is HarmonyModView hm) {
+				if (seg.StartsWith("t:", StringComparison.Ordinal)) {
+					var name = Arg(seg);
+					var t = Harmony.TypesOf(hm.Mod).FirstOrDefault(a => a.FullName == name) ?? Harmony.TypesOf(hm.Mod).FirstOrDefault(a => a.FullName is not null && Readable.MakeReadable(a.FullName) == name);
+					return new StaticsOf(t ?? throw new AgentException($"Harmony mod {hm.Name} has no type {name}"));
+				}
+				if (seg.StartsWith("m:", StringComparison.Ordinal))
+					return GetMember(hm.Mod, Arg(seg), out _);
+				throw new AgentException("A Harmony mod has t:<type> and m:<member> segments, not " + seg);
+			}
 			if (seg == "s:")
 				return current is StaticsOf ? current : new StaticsOf(current.GetType());
 			if (seg.StartsWith("m:", StringComparison.Ordinal))
@@ -368,6 +380,13 @@ namespace dnSpy.FerriteAgent {
 			var list = new List<Child>();
 			if (value is null || IsSimple(value.GetType()))
 				return list;
+			if (value is HarmonyModView hm) {
+				foreach (var t in Harmony.TypesOf(hm.Mod))
+					list.Add(new Child { Segment = "t:" + Escape(t.FullName ?? t.Name), Name = Reflect.TypeName(t), Kind = "type", DeclaredType = t, Value = new StaticsOf(t) });
+				if (Oxide.Get<ICollection>(hm.Mod, "Hooks") is ICollection hooks && hooks.Count > 0)
+					list.Add(new Child { Segment = "m:Hooks", Name = "Hooks", Kind = "property", DeclaredType = hooks.GetType(), Value = hooks });
+				return list;
+			}
 
 			bool isStatic = value is StaticsOf;
 			var type = value is StaticsOf so ? so.Type : value.GetType();
@@ -468,6 +487,8 @@ namespace dnSpy.FerriteAgent {
 		public static bool HasChildren(object? value) {
 			if (value is null)
 				return false;
+			if (value is HarmonyModView)
+				return true;
 			var t = value is StaticsOf so ? so.Type : value.GetType();
 			return value is StaticsOf || !IsSimple(t);
 		}
@@ -486,6 +507,8 @@ namespace dnSpy.FerriteAgent {
 				return "null";
 			if (value is StaticsOf so)
 				return Reflect.TypeName(so.Type);
+			if (value is HarmonyModView hmv)
+				return "Harmony mod " + hmv.Name;
 			if (value is string s)
 				return "\"" + (s.Length > 4000 ? s.Substring(0, 4000) + "..." : s) + "\"";
 			if (value is char ch)

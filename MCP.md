@@ -90,9 +90,11 @@ Types are full names, eg. `BasePlayer`, `Ferrite.Host.EngineHost`, `Oxide.Plugin
 
 These use a small agent that dnSpy loads into the server the first time they're used. On Oxide servers dnSpy writes a temporary `oxide/plugins/DnSpyAgentLoader.cs`, Oxide loads it, and dnSpy deletes it again. Non-Oxide servers must have been started by dnSpy. The agent runs everything on the game's main thread, so values are consistent, but it can't answer while the debugger has the server paused: continue it first.
 
+Harmony mods (DLLs in the server's `HarmonyMods` folder) are listed with the plugins and work with these tools by name: `plugin_methods`, `plugin_breakpoint`, `plugin_reload` (reloads the DLL), and `plugin_source_get` (decompiled, as they have no source).
+
 | Tool | Arguments | What it does |
 |---|---|---|
-| `plugins_list` | `includeCore?` | Loaded plugins: name, version, author, source file, type, in-memory module name (eg. `vyx1tsnj.nia.dll`) and MVID of the newest compiled version |
+| `plugins_list` | `includeCore?` | Loaded plugins and Harmony mods (`"kind": "harmony"`): name, version, author, source file, type, in-memory module name (eg. `vyx1tsnj.nia.dll`) and MVID of the newest compiled version |
 | `plugin_values` | `path`, `props?` (true), `max?` (200) | Members/items/entries of a value, with values, types, whether they're editable and locked |
 | `plugin_get` | `path` | One value |
 | `plugin_set` | `path`, `value` | Writes a field, property, list item or dictionary value: numbers, bools, strings, enums, vectors like `(1, 2, 3)` |
@@ -113,6 +115,7 @@ Values are addressed by paths that are resolved again on every request, so they 
 | Part | Meaning |
 |---|---|
 | `plugin:<name>` | A plugin instance (root) |
+| `harmony:<name>` | A Harmony mod from the server's HarmonyMods folder (root). Its children are its classes (`/t:<type>`, each class's static members) and `/m:Hooks` (its IHarmonyModHooks instances). |
 | `type:<full type name>` | Static members of a type (root), eg. `type:ConVar.Server` |
 | `players` | `BasePlayer.activePlayerList` (root) |
 | `entities` | `BaseNetworkable.serverEntities` (root) |

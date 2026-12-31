@@ -196,6 +196,7 @@ namespace dnSpy.Decompiler.ILSpy.Core.VisualBasic {
 		void RunTransformsAndGenerateCode(ref BuilderState state, IDecompilerOutput output, DecompilationContext ctx, IAstTransform? additionalTransform = null) {
 			var astBuilder = state.AstBuilder;
 			astBuilder.RunTransformations(transformAbortCondition);
+			CSharp.ReadableVariableNames.Run(astBuilder.SyntaxTree);
 			if (additionalTransform is not null) {
 				additionalTransform.Run(astBuilder.SyntaxTree);
 			}
