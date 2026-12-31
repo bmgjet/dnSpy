@@ -102,7 +102,7 @@ These use a small agent that dnSpy loads into the server the first time they're 
 | `plugin_search` | `text`, `root?`, `depth?` (4), `max?` (200) | Finds names and values containing `text`, breadth first, in all plugins or under `root` |
 | `plugin_methods` | `plugin` | Methods of the plugin and its nested types, with signatures and tokens |
 | `plugin_breakpoint` | `plugin`, `method`, `enable?` (true) | Breakpoint at the start of a plugin method (name or exact signature from `plugin_methods`). It moves to the new code automatically when Oxide reloads the plugin. |
-| `plugin_source_get` | `plugin`, `method?` | The plugin's C# source file, or one method of it |
+| `plugin_source_get` | `plugin`, `method?`, `language?` | The plugin's C# source file, or one method of it. Plugins without a .cs file (core plugins from Oxide extension DLLs) return code decompiled from the loaded module instead (`"decompiled": true`, read-only). |
 | `plugin_source_set` | `plugin`, `method?`, `code`, `waitForReload?` (true) | Replaces a method (its whole declaration, attributes included) or the whole file, checks the syntax, saves, and waits until Oxide has recompiled and reloaded the plugin. This is how running plugin code is changed. |
 | `plugin_reload` | `plugin` | Asks Oxide to reload a plugin |
 
@@ -125,6 +125,10 @@ Values are addressed by paths that are resolved again on every request, so they 
 Arguments after the colon are URI-escaped (`%2F` for `/`). Paths returned by `plugin_values` and `plugin_search` can be passed back as they are.
 
 `w:` is the way to follow one object no matter where it is: `players/w:userID=76561198000000000` is that player even after they reconnect and get a new `BasePlayer` instance; `plugin:MyPlugin/m:data/w:userID=7656...` finds their data entry. Member paths can be nested: `w:net.ID.Value=12345`.
+
+## Obfuscated names
+
+Names made of invisible or unprintable characters, eg. `\u200D\u202C\u202E...` from an obfuscator, are shown as readable generated names such as `Zekomiravu`, everywhere in dnSpy (decompiler, Assembly Explorer, call stack, locals, Plugins window) and in every tool result. The same name always gives the same readable name, in every view and session. Tools accept the readable names as input: paths (`plugin:X/m:Zekomiravu`), `type:` roots, type and member names in `find_types`, `type_members`, `decompile`, `add_breakpoint`, and method names in the plugin tools.
 
 ## Examples
 

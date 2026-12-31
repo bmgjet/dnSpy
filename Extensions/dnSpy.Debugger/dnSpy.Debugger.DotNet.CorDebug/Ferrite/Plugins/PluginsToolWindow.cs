@@ -33,13 +33,17 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 		PluginsToolWindowContent? content;
 
 		[ImportingConstructor]
-		PluginsToolWindowContentProvider(Lazy<FerriteAgentService> service) => this.service = service;
+		PluginsToolWindowContentProvider(Lazy<FerriteAgentService> service, Lazy<PluginDecompiler> decompiler) {
+			this.service = service;
+			this.decompiler = decompiler;
+		}
+		readonly Lazy<PluginDecompiler> decompiler;
 
 		public IEnumerable<ToolWindowContentInfo> ContentInfos {
 			get { yield return new ToolWindowContentInfo(PluginsToolWindowContent.THE_GUID, PluginsToolWindowContent.DEFAULT_LOCATION, 0, false); }
 		}
 
-		public ToolWindowContent? GetOrCreate(Guid guid) => guid == PluginsToolWindowContent.THE_GUID ? content ??= new PluginsToolWindowContent(service.Value) : null;
+		public ToolWindowContent? GetOrCreate(Guid guid) => guid == PluginsToolWindowContent.THE_GUID ? content ??= new PluginsToolWindowContent(service.Value, decompiler.Value) : null;
 	}
 
 	sealed class PluginsToolWindowContent : ToolWindowContent {
@@ -54,7 +58,7 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 
 		readonly PluginsControl control;
 
-		public PluginsToolWindowContent(FerriteAgentService service) => control = new PluginsControl(service);
+		public PluginsToolWindowContent(FerriteAgentService service, PluginDecompiler decompiler) => control = new PluginsControl(service, decompiler);
 
 		public override void OnVisibilityChanged(ToolWindowContentVisibilityEvent visEvent) {
 			switch (visEvent) {

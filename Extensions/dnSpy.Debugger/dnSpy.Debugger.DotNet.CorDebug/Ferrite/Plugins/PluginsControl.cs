@@ -30,6 +30,7 @@ using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Threading;
+using dnSpy.Contracts.Decompiler;
 using Newtonsoft.Json.Linq;
 
 namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
@@ -41,6 +42,7 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 		static readonly int[] intervals = { 1, 5, 10, 20, 60, 120, 500, 1000, 2000, 5000, 10000 };
 
 		readonly FerriteAgentService service;
+		readonly PluginDecompiler decompiler;
 		readonly DispatcherTimer timer;
 		readonly ObservableCollection<TreeNodeVM> roots = new ObservableCollection<TreeNodeVM>();
 		readonly ObservableCollection<ValueRowVM> rows = new ObservableCollection<ValueRowVM>();
@@ -76,8 +78,9 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 		DateTime lastPluginsRefresh = DateTime.MinValue;
 		bool isVisibleInUI;
 
-		public PluginsControl(FerriteAgentService service) {
+		public PluginsControl(FerriteAgentService service, PluginDecompiler decompiler) {
 			this.service = service;
+			this.decompiler = decompiler;
 			pluginsGroup = new TreeNodeVM("Plugins", "", false, isGroup: true) { IsExpanded = true };
 			globalsGroup = new TreeNodeVM("Game", "", false, isGroup: true) { IsExpanded = true };
 			watchesGroup = new TreeNodeVM("Watches", "", false, isGroup: true) { IsExpanded = true };
@@ -196,8 +199,9 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 			// Methods tab
 			var methodsPanel = new DockPanel();
 			var methodsBar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 2) };
-			methodsBar.Children.Add(MakeButton("Edit method source...", (s, e) => EditSource(methodOnly: true), "Edit the selected method in the plugin's .cs file. Saving makes Oxide recompile and reload the plugin."));
-			methodsBar.Children.Add(MakeButton("Edit plugin source...", (s, e) => EditSource(methodOnly: false), "Edit the plugin's .cs file"));
+			methodsBar.Children.Add(MakeButton("Edit method source...", (s, e) => EditSource(methodOnly: true), "Edit the selected method in the plugin's .cs file. Saving makes Oxide recompile and reload the plugin. Plugins without a .cs file (eg. core plugins from extension DLLs) show the decompiled method instead."));
+			methodsBar.Children.Add(MakeButton("Edit plugin source...", (s, e) => EditSource(methodOnly: false), "Edit the plugin's .cs file, or show the decompiled plugin class if it has none"));
+			methodsBar.Children.Add(MakeButton("Go to code", (s, e) => GoToCode(), "Show the selected method (or the plugin class) in dnSpy's code view, where you can set breakpoints (F9) and browse the code"));
 			methodsBar.Children.Add(MakeButton("Reload plugin", (s, e) => ReloadPlugin(), "Ask Oxide to reload the plugin"));
 			methodsBar.Children.Add(showGeneratedBox);
 			showGeneratedBox.Checked += (s, e) => ReloadMethods(force: true);
@@ -316,7 +320,7 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 					"<DataTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'>" +
 					"<CheckBox IsChecked='{Binding Break, Mode=TwoWay}' ToolTip='Break when this method starts (follows plugin reloads)'/></DataTemplate>"),
 			});
-			view.Columns.Add(new GridViewColumn { Header = "Method", Width = 380, DisplayMemberBinding = new System.Windows.Data.Binding("Signature") });
+			view.Columns.Add(new GridViewColumn { Header = "Method", Width = 380, DisplayMemberBinding = new System.Windows.Data.Binding("DisplaySignature") });
 			view.Columns.Add(new GridViewColumn { Header = "Type", Width = 200, DisplayMemberBinding = new System.Windows.Data.Binding("ShortType") });
 			view.Columns.Add(new GridViewColumn { Header = "Token", Width = 90, DisplayMemberBinding = new System.Windows.Data.Binding("TokenText") });
 			return view;
@@ -340,6 +344,35 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 			parent.Children.Add(node);
 		}
 
+		// Obfuscated names (eg. made of invisible characters) are shown as readable names, the same ones the
+		// decompiler and the debugger windows use. Paths keep the real names; the agent accepts both.
+		static string R(string? text) => IdentifierEscaper.MakeReadable(text);
+
+		internal static string ReadablePath(string? path) {
+			if (string.IsNullOrEmpty(path))
+				return path ?? "";
+			var segs = path!.Split('/');
+			bool changed = false;
+			for (int i = 0; i < segs.Length; i++) {
+				int colon = segs[i].IndexOf(':');
+				if (colon < 0)
+					continue;
+				string arg;
+				try {
+					arg = Uri.UnescapeDataString(segs[i].Substring(colon + 1));
+				}
+				catch (UriFormatException) {
+					continue;
+				}
+				var readable = R(arg);
+				if (readable == arg)
+					continue;
+				segs[i] = segs[i].Substring(0, colon + 1) + Uri.EscapeDataString(readable).Replace("%3D", "=").Replace("%2E", ".");
+				changed = true;
+			}
+			return changed ? string.Join("/", segs) : path;
+		}
+
 		void LoadTreeChildren(TreeNodeVM node) {
 			node.ChildrenLoaded = true;
 			var args = new JObject { ["path"] = node.Path, ["props"] = propsBox.IsChecked == true, ["max"] = 300 };
@@ -347,7 +380,7 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 				node.Children.Clear();
 				foreach (var c in result?["children"]?.OfType<JObject>() ?? Enumerable.Empty<JObject>()) {
 					if (c.Value<bool>("hasChildren") && c.Value<string>("path") is string p)
-						AddNode(node, new TreeNodeVM(c.Value<string>("name") + " : " + c.Value<string>("value"), p, true));
+						AddNode(node, new TreeNodeVM(R(c.Value<string>("name")) + " : " + R(c.Value<string>("value")), p, true));
 				}
 			}, onError: _ => node.ChildrenLoaded = false);
 		}
@@ -408,7 +441,7 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 			if (addHistory && currentPath.Length > 0 && currentPath != path)
 				history.Push(currentPath);
 			currentPath = path;
-			pathBox.Text = path;
+			pathBox.Text = ReadablePath(path);
 			rows.Clear();
 			allRows.Clear();
 			UpdateInfo();
@@ -567,7 +600,7 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 			var list = result?["children"]?.OfType<JObject>().ToList() ?? new List<JObject>();
 			bool sameShape = list.Count == allRows.Count;
 			for (int i = 0; sameShape && i < list.Count; i++)
-				sameShape = allRows[i].Segment == list[i].Value<string>("segment") && allRows[i].Name == list[i].Value<string>("name");
+				sameShape = allRows[i].Segment == list[i].Value<string>("segment") && allRows[i].Name == R(list[i].Value<string>("name"));
 			if (!sameShape) {
 				allRows.Clear();
 				foreach (var c in list) {
@@ -598,10 +631,10 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 
 		static void UpdateRow(ValueRowVM row, JObject c) {
 			row.SetPath(c.Value<string>("path"));
-			row.Name = c.Value<string>("name") ?? "";
+			row.Name = R(c.Value<string>("name"));
 			row.Kind = c.Value<string>("kind") ?? "";
-			row.Type = c.Value<string>("type") ?? "";
-			row.Value = c.Value<string>("value") ?? "";
+			row.Type = R(c.Value<string>("type"));
+			row.Value = R(c.Value<string>("value"));
 			row.HasChildren = c.Value<bool>("hasChildren");
 			row.IsError = c.Value<bool>("error");
 			row.Editable = c.Value<bool>("editable");
@@ -649,7 +682,7 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 			if (text == current)
 				return;
 			RunAgent("set", new JObject { ["path"] = row.Path, ["value"] = text }, result => {
-				SetStatus($"{row.Name} = {result?.Value<string>("value")}");
+				SetStatus($"{row.Name} = {R(result?.Value<string>("value"))}");
 				Refresh(force: true);
 			}, onError: _ => {
 				if (!row.IsEditing)
@@ -691,7 +724,7 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 						Name = m.Value<string>("name") ?? "",
 						Signature = m.Value<string>("signature") ?? "",
 						DeclaringType = declaringType,
-						ShortType = declaringType.Substring(declaringType.LastIndexOf('.') + 1),
+						ShortType = R(declaringType.Substring(declaringType.LastIndexOf('.') + 1)),
 						Token = m.Value<int>("token"),
 						Generated = m.Value<bool>("generated"),
 					};
@@ -730,17 +763,60 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 				return;
 			}
 			var file = info.Value<string>("filename");
-			if (string.IsNullOrEmpty(file) || !System.IO.File.Exists(file)) {
-				SetStatus("The plugin's source file wasn't found: " + file, error: true);
-				return;
-			}
 			var row = methodOnly ? methodsList.SelectedItem as MethodRowVM : null;
 			if (methodOnly && row is null) {
 				SetStatus("Select a method first", error: true);
 				return;
 			}
+			if (string.IsNullOrEmpty(file) || !file!.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) || !System.IO.File.Exists(file)) {
+				ShowDecompiled(plugin, info, row);
+				return;
+			}
 			var dlg = new SourceEditorWindow(service, plugin, file!, row?.DeclaringType, row?.Name, row?.Signature, info.Value<string>("mvid")) { Owner = Application.Current?.MainWindow };
 			dlg.Show();
+		}
+
+		// Plugins without a .cs file (core plugins from extension DLLs, or a deleted file): show the code
+		// decompiled from the loaded module instead
+		void ShowDecompiled(string plugin, JObject info, MethodRowVM? row) {
+			try {
+				var member = FindMember(info, row);
+				var code = decompiler.Decompile(member);
+				var what = row is null ? "plugin class" : "method";
+				var title = row is null ? $"{plugin}: {R(info.Value<string>("type"))} (decompiled)" : $"{plugin}: {row.DisplaySignature} (decompiled)";
+				var header = $"Decompiled from {member.Module?.Name}: the plugin has no .cs file, so this {what} can't be edited and recompiled here.";
+				var dlg = new DecompiledCodeWindow(title, header, code, () => GoTo(member)) { Owner = Application.Current?.MainWindow };
+				dlg.Show();
+			}
+			catch (Exception ex) {
+				SetStatus("Couldn't decompile: " + ex.Message, error: true);
+			}
+		}
+
+		dnlib.DotNet.IMemberDef FindMember(JObject info, MethodRowVM? row) =>
+			row is not null ? decompiler.Find(methodsMvid ?? info.Value<string>("mvid"), row.Token, null) : decompiler.Find(info.Value<string>("mvid"), 0, info.Value<string>("type"));
+
+		void GoTo(dnlib.DotNet.IMemberDef member) {
+			try {
+				decompiler.GoTo(member);
+			}
+			catch (Exception ex) {
+				SetStatus("Couldn't show the code: " + ex.Message, error: true);
+			}
+		}
+
+		void GoToCode() {
+			var plugin = methodsPlugin ?? PluginNameOf(currentPath);
+			if (plugin is null || !plugins.TryGetValue(plugin, out var info)) {
+				SetStatus("Select a plugin first", error: true);
+				return;
+			}
+			try {
+				GoTo(FindMember(info, methodsList.SelectedItem as MethodRowVM));
+			}
+			catch (Exception ex) {
+				SetStatus("Couldn't show the code: " + ex.Message, error: true);
+			}
 		}
 
 		// ---- search ----
@@ -756,7 +832,7 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 			SetStatus("Searching...");
 			RunAgent("search", args, result => {
 				foreach (var r in result?["results"]?.OfType<JObject>() ?? Enumerable.Empty<JObject>())
-					searchResults.Add(new SearchRowVM { Path = r.Value<string>("path") ?? "", Name = r.Value<string>("name") ?? "", Value = r.Value<string>("value") ?? "", Type = r.Value<string>("type") ?? "" });
+					searchResults.Add(new SearchRowVM { Path = ReadablePath(r.Value<string>("path")), Name = R(r.Value<string>("name")), Value = R(r.Value<string>("value")), Type = R(r.Value<string>("type")) });
 				SetStatus($"{searchResults.Count} result(s), {result?.Value<int>("visited")} values searched" + (result?.Value<bool>("truncated") == true ? " (stopped early: narrow the search or lower the depth)" : ""));
 			}, timeoutMs: 30000);
 		}
@@ -778,7 +854,7 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 				$"File:        {p.Value<string>("filename")}\n" +
 				$"Loaded:      {p.Value<bool>("isLoaded")}\n" +
 				$"Hook time:   {p.Value<double>("hookTime"):0.000} s\n" +
-				$"Type:        {p.Value<string>("type")}\n" +
+				$"Type:        {R(p.Value<string>("type"))}\n" +
 				$"Assembly:    {p.Value<string>("assembly")} (module {p.Value<string>("module")}, the newest loaded version)\n" +
 				$"MVID:        {p.Value<string>("mvid")}\n\n" +
 				service.Status;

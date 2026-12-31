@@ -48,6 +48,26 @@ namespace dnSpy.FerriteAgent {
 				if (t is not null)
 					found = t;
 			}
+			if (found is null && Readable.MakeReadable(fullName) == fullName) {
+				// A type name with readable names of obfuscated names (see Readable)
+				foreach (var asm in AppDomain.CurrentDomain.GetAssemblies()) {
+					Type[] types;
+					try {
+						types = asm.GetTypes();
+					}
+					catch (System.Reflection.ReflectionTypeLoadException ex) {
+						types = Array.FindAll(ex.Types, a => a is not null)!;
+					}
+					catch {
+						continue;
+					}
+					foreach (var t in types) {
+						var n = t.FullName;
+						if (n is not null && n != fullName && Readable.MakeReadable(n) == fullName)
+							found = t;
+					}
+				}
+			}
 			return found;
 		}
 
@@ -276,6 +296,13 @@ namespace dnSpy.FerriteAgent {
 				if (f is not null)
 					return f;
 			}
+			// A readable name of an obfuscated field (see Readable)
+			for (var t = type; t is not null; t = t.BaseType) {
+				foreach (var f in t.GetFields(isStatic ? Reflect.Static : Reflect.Instance)) {
+					if (Readable.Matches(f.Name, name))
+						return f;
+				}
+			}
 			return null;
 		}
 
@@ -284,6 +311,12 @@ namespace dnSpy.FerriteAgent {
 				var p = t.GetProperty(name, isStatic ? Reflect.Static : Reflect.Instance);
 				if (p is not null && p.GetIndexParameters().Length == 0)
 					return p;
+			}
+			for (var t = type; t is not null; t = t.BaseType) {
+				foreach (var p in t.GetProperties(isStatic ? Reflect.Static : Reflect.Instance)) {
+					if (p.GetIndexParameters().Length == 0 && Readable.Matches(p.Name, name))
+						return p;
+				}
 			}
 			return null;
 		}

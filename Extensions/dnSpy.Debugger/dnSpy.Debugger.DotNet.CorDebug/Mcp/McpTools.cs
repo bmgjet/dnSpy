@@ -75,6 +75,7 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Mcp {
 		readonly Lazy<DbgLanguageService> languageService;
 		readonly Lazy<IDsDocumentService> documentService;
 		readonly Lazy<IDecompilerService> decompilerService;
+		readonly Lazy<PluginDecompiler> pluginDecompiler;
 		readonly List<Tool> tools = new List<Tool>();
 		readonly object outputLock = new object();
 		readonly LinkedList<string> output = new LinkedList<string>();
@@ -83,7 +84,8 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Mcp {
 
 		[ImportingConstructor]
 		McpTools(Lazy<DbgManager> dbgManager, Lazy<FerriteAgentService> agent, Lazy<DbgCodeBreakpointsService> breakpoints, Lazy<DbgDotNetCodeLocationFactory> locationFactory,
-			Lazy<DbgLanguageService> languageService, Lazy<IDsDocumentService> documentService, Lazy<IDecompilerService> decompilerService) {
+			Lazy<DbgLanguageService> languageService, Lazy<IDsDocumentService> documentService, Lazy<IDecompilerService> decompilerService, Lazy<PluginDecompiler> pluginDecompiler) {
+			this.pluginDecompiler = pluginDecompiler;
 			this.dbgManager = dbgManager;
 			this.agent = agent;
 			this.breakpoints = breakpoints;
@@ -114,7 +116,7 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Mcp {
 			if (tool is null)
 				return ToolResult("Unknown tool: " + name, isError: true);
 			try {
-				var result = tool.Handler(args);
+				var result = Readable(tool.Handler(args), null);
 				var text = result is null ? "OK" : result.Type == JTokenType.String ? (string)result! : result.ToString(Formatting.Indented);
 				return ToolResult(text, isError: false);
 			}
@@ -123,6 +125,37 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Mcp {
 				return ToolResult(e.Message, isError: true);
 			}
 		}
+
+		// Obfuscated names (eg. made of invisible characters) are returned as readable names, the same ones dnSpy's
+		// windows show. Tools accept them as input too. "text" (a raw value to edit), "source" and "code" are left as is.
+		static JToken? Readable(JToken? token, string? key) {
+			switch (token) {
+			case JValue v when v.Type == JTokenType.String:
+				if (key == "text" || key == "source" || key == "code")
+					return v;
+				var str = (string)v!;
+				var readable = key == "path" ? PluginsControl.ReadablePath(str) : IdentifierEscaper.MakeReadable(str);
+				return ReferenceEquals(readable, str) || readable == str ? v : new JValue(readable);
+			case JObject o:
+				foreach (var prop in o.Properties().ToList()) {
+					var nv = Readable(prop.Value, prop.Name);
+					if (!ReferenceEquals(nv, prop.Value))
+						prop.Value = nv!;
+				}
+				return o;
+			case JArray a:
+				for (int i = 0; i < a.Count; i++) {
+					var nv = Readable(a[i], key);
+					if (!ReferenceEquals(nv, a[i]))
+						a[i] = nv!;
+				}
+				return a;
+			default:
+				return token;
+			}
+		}
+
+		static bool NameIs(string? actual, string name) => actual == name || (actual is not null && IdentifierEscaper.MakeReadable(actual) == name);
 
 		static JObject ToolResult(string text, bool isError) {
 			const int MaxText = 400000;
@@ -365,7 +398,8 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Mcp {
 		TypeDef FindTypeDef(string typeName, string? assembly) {
 			var matches = new List<TypeDef>();
 			foreach (var d in Documents(assembly)) {
-				var t = d.ModuleDef!.Find(typeName, isReflectionName: true) ?? d.ModuleDef.Find(typeName, isReflectionName: false);
+				var t = d.ModuleDef!.Find(typeName, isReflectionName: true) ?? d.ModuleDef.Find(typeName, isReflectionName: false)
+					?? d.ModuleDef.GetTypes().FirstOrDefault(a => NameIs(a.ReflectionFullName, typeName) || NameIs(a.FullName, typeName));
 				if (t is not null)
 					matches.Add(t);
 			}
@@ -390,9 +424,9 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Mcp {
 
 		static JObject? FindMethod(JArray methods, string method) {
 			var list = methods.OfType<JObject>().ToList();
-			return list.FirstOrDefault(m => m.Value<string>("signature") == method)
-				?? list.FirstOrDefault(m => m.Value<string>("name") == method && m.Value<bool>("nested") == false)
-				?? list.FirstOrDefault(m => m.Value<string>("name") == method);
+			return list.FirstOrDefault(m => NameIs(m.Value<string>("signature"), method))
+				?? list.FirstOrDefault(m => NameIs(m.Value<string>("name"), method) && m.Value<bool>("nested") == false)
+				?? list.FirstOrDefault(m => NameIs(m.Value<string>("name"), method));
 		}
 
 		// ---- tools ----
@@ -439,7 +473,7 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Mcp {
 				var results = new JArray();
 				foreach (var d in Documents(OptStr(a, "assembly"))) {
 					foreach (var t in d.ModuleDef!.GetTypes()) {
-						if (t.FullName.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0)
+						if (t.FullName.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0 && IdentifierEscaper.MakeReadable(t.FullName).IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0)
 							continue;
 						results.Add(new JObject { ["type"] = t.FullName, ["assembly"] = d.AssemblyDef?.Name.String ?? d.ModuleDef.Name.String, ["token"] = "0x" + t.MDToken.Raw.ToString("X8") });
 						if (results.Count >= max)
@@ -472,10 +506,10 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Mcp {
 					decompiler.Decompile(t, output, ctx);
 				else {
 					bool found = false;
-					foreach (var m in t.Methods.Where(m => m.Name == member)) { decompiler.Decompile(m, output, ctx); found = true; }
-					foreach (var p in t.Properties.Where(p => p.Name == member)) { decompiler.Decompile(p, output, ctx); found = true; }
-					foreach (var f in t.Fields.Where(f => f.Name == member)) { decompiler.Decompile(f, output, ctx); found = true; }
-					foreach (var e in t.Events.Where(e => e.Name == member)) { decompiler.Decompile(e, output, ctx); found = true; }
+					foreach (var m in t.Methods.Where(m => NameIs(m.Name, member))) { decompiler.Decompile(m, output, ctx); found = true; }
+					foreach (var p in t.Properties.Where(p => NameIs(p.Name, member))) { decompiler.Decompile(p, output, ctx); found = true; }
+					foreach (var f in t.Fields.Where(f => NameIs(f.Name, member))) { decompiler.Decompile(f, output, ctx); found = true; }
+					foreach (var e in t.Events.Where(e => NameIs(e.Name, member))) { decompiler.Decompile(e, output, ctx); found = true; }
 					if (!found)
 						throw new ArgumentException($"{t.FullName} has no member named {member}");
 				}
@@ -677,10 +711,10 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Mcp {
 				var process = Process(a);
 				var module = FerriteAgentService.FindModule(process, Str(a, "module")) ?? throw new ArgumentException("Module not loaded: " + Str(a, "module") + ". See 'modules'.");
 				var rm = FerriteAgentService.GetReflectionModule(module) ?? throw new InvalidOperationException("No metadata for " + module.Name);
-				var type = rm.GetType(Str(a, "type")) ?? throw new ArgumentException("Type not found: " + Str(a, "type"));
+				var type = rm.GetType(Str(a, "type")) ?? rm.GetTypes().FirstOrDefault(t => NameIs(t.FullName, Str(a, "type"))) ?? throw new ArgumentException("Type not found: " + Str(a, "type"));
 				var name = Str(a, "method");
 				var methods = type.GetMethods(DmdBindingFlags.Instance | DmdBindingFlags.Static | DmdBindingFlags.Public | DmdBindingFlags.NonPublic | DmdBindingFlags.DeclaredOnly).Cast<DmdMethodBase>()
-					.Concat(type.GetConstructors(DmdBindingFlags.Instance | DmdBindingFlags.Static | DmdBindingFlags.Public | DmdBindingFlags.NonPublic | DmdBindingFlags.DeclaredOnly)).Where(m => m.Name == name).ToList();
+					.Concat(type.GetConstructors(DmdBindingFlags.Instance | DmdBindingFlags.Static | DmdBindingFlags.Public | DmdBindingFlags.NonPublic | DmdBindingFlags.DeclaredOnly)).Where(m => NameIs(m.Name, name)).ToList();
 				if (methods.Count == 0)
 					throw new ArgumentException($"{type.FullName} has no method {name}");
 				int overload = Int(a, "overload", -1);
@@ -768,9 +802,23 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Mcp {
 				return (Bool(a, "enable", true) ? "Breakpoint set on " : "Breakpoint removed from ") + key.ToString();
 			});
 
-			Add("plugin_source_get", "Reads a plugin's C# source file, or one method of it.", Schema(("plugin", "string", "Plugin name", true), ("method", "string", "Method name or signature (default: the whole file)", false)), a => {
+			Add("plugin_source_get", "Reads a plugin's C# source file, or one method of it. Plugins without a .cs file (eg. core plugins from Oxide extension DLLs) return code decompiled from the loaded module (read-only, \"decompiled\": true).", Schema(("plugin", "string", "Plugin name", true), ("method", "string", "Method name or signature (default: the whole file)", false), ("language", "string", "For decompiled code: C#, IL, Visual Basic... (default: dnSpy's current language)", false)), a => {
 				var plugin = Str(a, "plugin");
-				var file = PluginInfo(plugin).Value<string>("filename") ?? throw new InvalidOperationException("No source file");
+				var pinfo = PluginInfo(plugin);
+				var file = pinfo.Value<string>("filename");
+				if (string.IsNullOrEmpty(file) || !file!.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) || !System.IO.File.Exists(file)) {
+					JObject? mi = null;
+					if (OptStr(a, "method") is string dm) {
+						var minfo = AgentCall("methods", new JObject { ["plugin"] = plugin }) as JObject;
+						mi = FindMethod(minfo?["methods"] as JArray ?? new JArray(), dm) ?? throw new ArgumentException("Method not found: " + dm);
+						mi["mvid"] = minfo?.Value<string>("mvid");
+					}
+					return OnUI(() => {
+						var member = mi is not null ? pluginDecompiler.Value.Find(mi.Value<string>("mvid") ?? pinfo.Value<string>("mvid"), mi.Value<int>("token"), null)
+							: pluginDecompiler.Value.Find(pinfo.Value<string>("mvid"), 0, pinfo.Value<string>("type"));
+						return (JToken)new JObject { ["decompiled"] = true, ["module"] = member.Module?.Name.String, ["method"] = mi?.Value<string>("signature"), ["source"] = pluginDecompiler.Value.Decompile(member, OptStr(a, "language")) };
+					});
+				}
 				var text = PluginSource.ReadAllText(file, out _);
 				if (OptStr(a, "method") is not string method)
 					return new JObject { ["file"] = file, ["source"] = text };
@@ -785,7 +833,9 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Mcp {
 				("waitForReload", "boolean", "Wait for the reload (default true)", false)), a => {
 				var plugin = Str(a, "plugin");
 				var pinfo = PluginInfo(plugin);
-				var file = pinfo.Value<string>("filename") ?? throw new InvalidOperationException("No source file");
+				var file = pinfo.Value<string>("filename");
+				if (string.IsNullOrEmpty(file) || !file!.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) || !File.Exists(file))
+					throw new InvalidOperationException("The plugin has no .cs file (eg. a core plugin from an Oxide extension DLL), so its code can't be changed and recompiled here. plugin_source_get returns its decompiled code.");
 				var startMvid = pinfo.Value<string>("mvid");
 				var text = PluginSource.ReadAllText(file, out var encoding);
 				var code = Str(a, "code");

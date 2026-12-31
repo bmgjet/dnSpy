@@ -321,6 +321,7 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 			try {
 				string[] plugins;
 				lock (lockObj) {
+					PruneRemovedBreakpoints();
 					plugins = pluginBreakpoints.Keys.Select(a => a.Plugin).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 					if (plugins.Length == 0) {
 						followTimer?.Dispose();
@@ -352,8 +353,19 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 		}
 
 		public bool HasPluginBreakpoint(PluginMethodKey key) {
-			lock (lockObj)
+			lock (lockObj) {
+				PruneRemovedBreakpoints();
 				return pluginBreakpoints.ContainsKey(key);
+			}
+		}
+
+		// A plugin breakpoint whose breakpoint is closed was removed by the user (Breakpoints window, or the
+		// MCP remove_breakpoint tool): this service sets Breakpoint to null when it removes one itself
+		void PruneRemovedBreakpoints() {
+			foreach (var kv in pluginBreakpoints.ToArray()) {
+				if (kv.Value.Breakpoint is not null && kv.Value.Breakpoint.IsClosed)
+					pluginBreakpoints.Remove(kv.Key);
+			}
 		}
 
 		/// <summary>Removes plugin breakpoints without asking the agent (it can't answer while the process is paused)</summary>
@@ -367,7 +379,8 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 					int paren = sig.IndexOf('(');
 					var name = paren < 0 ? sig : sig.Substring(0, paren);
 					name = name.Substring(name.LastIndexOf(' ') + 1);
-					if (sig != method && name != method)
+					// Readable names of obfuscated names match too (see IdentifierEscaper.MakeReadable)
+					if (sig != method && name != method && dnSpy.Contracts.Decompiler.IdentifierEscaper.MakeReadable(sig) != method && dnSpy.Contracts.Decompiler.IdentifierEscaper.MakeReadable(name) != method)
 						continue;
 					pluginBreakpoints.Remove(kv.Key);
 					if (kv.Value.Breakpoint is not null && !kv.Value.Breakpoint.IsClosed)
@@ -379,8 +392,10 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 		}
 
 		public PluginMethodKey[] GetPluginBreakpoints() {
-			lock (lockObj)
+			lock (lockObj) {
+				PruneRemovedBreakpoints();
 				return pluginBreakpoints.Keys.ToArray();
+			}
 		}
 
 		/// <summary>
@@ -429,8 +444,8 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 					if (!StringComparer.OrdinalIgnoreCase.Equals(kv.Key.Plugin, plugin))
 						continue;
 					var pb = kv.Value;
-					// The user removed it in the Breakpoints window
-					if (pb.Breakpoint is not null && pb.Breakpoint.IsClosed && pb.Mvid == mvid) {
+					// The user removed it (Breakpoints window, remove_breakpoint): don't bring it back after a reload
+					if (pb.Breakpoint is not null && pb.Breakpoint.IsClosed) {
 						pluginBreakpoints.Remove(kv.Key);
 						continue;
 					}

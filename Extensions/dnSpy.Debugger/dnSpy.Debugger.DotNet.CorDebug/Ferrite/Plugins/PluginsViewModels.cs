@@ -141,6 +141,8 @@ namespace dnSpy.Debugger.DotNet.CorDebug.Ferrite.Plugins {
 		public string Name { get; set; } = "";
 		public string Signature { get; set; } = "";
 		public string DeclaringType { get; set; } = "";
+		/// <summary>The signature with obfuscated names shown as readable names</summary>
+		public string DisplaySignature => dnSpy.Contracts.Decompiler.IdentifierEscaper.MakeReadable(Signature);
 		public string ShortType { get; set; } = "";
 		public int Token { get; set; }
 		public string TokenText => "0x" + Token.ToString("X8");
